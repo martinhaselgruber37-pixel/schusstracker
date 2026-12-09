@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Schuss-Tracker</title>
+<meta name="claude:search" content="Schuss-Tracker misst die Schussgeschwindigkeit eines Fußballs in km/h, live über die Handykamera oder aus einem hochgeladenen Video oder Spielclip. Die App erkennt Ball und Personen selbst, wählt automatisch den besten Maßstab und zeigt das Ergebnis direkt nach dem Schuss. Dazu gibt es Verlauf und Statistik pro Fuß, im Hochformat wie eine Stadion-Anzeigetafel auf Rasengrün.">
+<meta name="theme-color" content="#0c5530">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: sportlich und knapp, wie ein Trainer am Spielfeldrand
+   IDEA: Stadion-Anzeigetafel über einem Rasenstück mit Kreidelinien
+   PICTURE: das Kamerabild selbst mit Ballmarkierung, darüber groß die km/h
+   COLOUR and TYPE: Rasengrün, Kreideweiß, Ball-Orange (links) und Blau (rechts); Barlow Condensed für Zahlen, Inter für Text
+   LAYOUT: Hochformat, eine schmale Spalte, Reiterleiste unten wie in einer App */
+:root{color-scheme:light dark;--bg:light-dark(#f3f5ef,#08140d);--card:light-dark(#fff,#10231a);--ink:light-dark(#0d1a12,#e9f1ea);--mute:light-dark(#53665a,#93a89a);--line:light-dark(#d8e0d6,#21392b);--pitch:#11693b;--pitch2:#0c5530;--L:light-dark(#e0531c,#f0662f);--R:light-dark(#2b62d9,#6f98ff);--chalk:#f6fbf4}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{overscroll-behavior:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+.wrap{max-width:520px;margin:0 auto}
+h1,h2{font-family:"Barlow Condensed",Impact,sans-serif;font-weight:800;line-height:1.05;margin:0}
+.top{background:repeating-linear-gradient(90deg,var(--pitch) 0 64px,var(--pitch2) 64px 128px);color:var(--chalk);padding:calc(14px + env(safe-area-inset-top)) 14px 0;position:relative;overflow:hidden}
+.top svg{position:absolute;right:-40px;bottom:-4px;width:240px;opacity:.3;pointer-events:none}
+.top h1{font-size:28px;position:relative}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px;position:relative}
+.cell{background:#04120acc;border:1px solid #ffffff22;border-radius:10px 10px 0 0;padding:6px 9px 8px}
+.cell span{display:block;font-size:13px;opacity:.85}
+.cell b{font:800 clamp(28px,9vw,44px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.cell small{font:600 14px "Barlow Condensed",sans-serif;opacity:.8;margin-left:2px}
+main{padding:10px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+.card h2{font-size:24px;margin-bottom:4px}
+.hint{color:var(--mute);font-size:14px;margin:4px 0 8px}
+button,.btn,select,input{font:600 16px Inter,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 14px}
+button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+:focus-visible{outline:3px solid var(--L);outline-offset:2px}
+.big{width:100%;min-height:64px;font:800 26px "Barlow Condensed",sans-serif;letter-spacing:.3px}
+.pri{background:var(--pitch);color:#fff;border-color:var(--pitch)}
+.alt{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:52px;font:800 22px "Barlow Condensed",sans-serif}
+.seg button.on[data-f=L]{background:var(--L);color:#fff}.seg button.on[data-f=R]{background:var(--R);color:#fff}
+.field{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.field input,.field select{color:var(--ink);width:100%}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#upIn{display:none}
+.stage{position:relative;margin:0 auto;background:#000;border-radius:14px;overflow:hidden;touch-action:manipulation}
+.stage video{display:block;width:100%;height:auto}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.pill{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.pill span{background:#000c;color:#fff;font-size:14px;font-weight:600;padding:6px 11px;border-radius:999px}
+.pill .st.ready{background:var(--pitch)}.pill .st.go{background:#b42318}
+.hud{position:absolute;left:0;right:0;bottom:12%;text-align:center;color:#fff;font:800 clamp(64px,24vw,120px)/.9 "Barlow Condensed",sans-serif;text-shadow:0 4px 20px #000c;opacity:0;transition:opacity .2s;pointer-events:none}
+.hud small{font-size:.3em;margin-left:4px}.hud.show{opacity:1}
+.ctrl{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}
+.prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:var(--L)}
+.shots{display:grid;gap:6px;margin-top:10px}
+.shot{display:grid;grid-template-columns:34px minmax(0,1fr) auto 40px;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.ft{width:34px;height:34px;min-height:34px;padding:0;border:0;border-radius:50%;color:#fff!important;font:800 18px/34px "Barlow Condensed",sans-serif;text-align:center}
+.ft.L{background:var(--L)}.ft.R{background:var(--R)}
+.shot .v{font:800 26px "Barlow Condensed",sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.shot .m{font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shot button{min-height:40px;padding:0;border:0;background:none;color:var(--mute);font-size:22px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tile{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}
+.tile span{display:block;font-size:13px;color:var(--mute)}
+.tile b{font:800 34px/1.05 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.tile b small{font-size:15px;margin-left:3px;color:var(--mute)}
+.fig{position:relative;height:240px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:14px;font-size:14px;color:var(--mute);margin:4px 0 6px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+#tt{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:5px 8px;border-radius:6px;white-space:nowrap;display:none;transform:translate(-50%,-120%)}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:5}
+.tabs .wrap{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tabs button{border:0;min-height:52px;font:800 19px "Barlow Condensed",sans-serif;color:var(--mute);background:none}
+.tabs button.on{color:var(--ink);background:var(--bg)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.chips button{min-height:40px;padding:6px 14px}.chips button.on{background:var(--ink);color:var(--bg)}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+.err{color:#b42318}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.hud{transition:none}}
+@media(orientation:landscape) and (max-height:500px){#rot{display:flex!important}}
+#rot{position:fixed;inset:0;z-index:9;background:var(--pitch2);color:#fff;align-items:center;justify-content:center;text-align:center;font:800 28px "Barlow Condensed",sans-serif;padding:20px}
+</style>
+</head>
+<body>
+<div id="rot" style="display:none">Bitte Handy ins Hochformat drehen</div>
+<header class="top"><div class="wrap">
+  <svg viewBox="0 0 340 170" fill="none" stroke="#fff" stroke-width="3" aria-hidden="true"><path d="M10 168V40h320v128M90 168v-70h160v70M150 40a20 20 0 0 0 40 0"/></svg>
+  <h1>Schuss-Tracker</h1>
+  <div class="board" aria-live="polite">
+    <div class="cell"><span>Letzter</span><b id="bLast">–</b><small>km/h</small></div>
+    <div class="cell"><span>Best links</span><b id="bL">–</b><small>km/h</small></div>
+    <div class="cell"><span>Best rechts</span><b id="bR">–</b><small>km/h</small></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+<section id="vM">
+  <div id="home">
+    <div class="card">
+      <h2>Schießt mit</h2>
+      <div class="seg" id="foot"><button data-f="L">Links</button><button data-f="R" class="on">Rechts</button></div>
+      <p class="hint">Gilt für alle Schüsse, bis du umstellst.</p>
+      <button class="big pri" id="bLive">Messung starten</button>
+      <p class="hint" id="liveHint">Handy seitlich zur Schussrichtung aufstellen, 4 bis 8 m vom Ball. Ball und du müsst im Bild sein. Die App erkennt alles selbst und zeigt nach jedem Schuss sofort die km/h.</p>
+      <label class="btn big alt" for="upIn">Video auswerten</label>
+      <input id="upIn" type="file" accept="video/*">
+      <p class="hint">Eigenes Video oder Clip aus einem Spiel. Alle Schüsse darin werden gefunden.</p>
+    </div>
+    <details class="card">
+      <summary>Einstellungen</summary>
+      <div class="grid2" style="margin-top:8px">
+        <label class="field">Deine Größe (cm)<input id="sH" type="number" inputmode="numeric" value="178"></label>
+        <label class="field">Ballgröße<select id="sB"><option value="0.22">Größe 5 (22 cm)</option><option value="0.205">Größe 4 (20,5 cm)</option><option value="0.19">Größe 3 (19 cm)</option></select></label>
+      </div>
+      <p class="hint">Deine Größe nutzt die App als Maßstab, wenn der Ball zu klein im Bild ist. Bei Spielclips rechnet sie mit 1,80 m pro Spieler.</p>
+      <p class="hint" id="modelState">Erkennung wird geladen…</p>
+    </details>
+  </div>
+
+  <div id="run" hidden>
+    <div class="stage" id="stage">
+      <video id="v" playsinline muted></video>
+      <canvas id="ov"></canvas>
+      <div class="pill"><span class="st" id="st">Starte…</span><span id="sc"></span></div>
+      <div class="hud" id="hud"></div>
+    </div>
+    <div class="prog" id="prog" hidden><i></i></div>
+    <p class="hint" id="runHint"></p>
+    <div class="ctrl"><div class="seg" id="foot2"><button data-f="L">Links</button><button data-f="R">Rechts</button></div><button class="alt" id="bStop" style="min-height:52px">Beenden</button></div>
+    <button class="big pri" id="bAgain" hidden style="margin-top:10px">Nochmal auswerten</button>
+    <div class="shots" id="sess"></div>
+  </div>
+</section>
+
+<section id="vH" hidden>
+  <div class="card">
+    <h2>Verlauf</h2>
+    <div class="chips" id="hf"><button data-f="A" class="on">Alle</button><button data-f="L">Links</button><button data-f="R">Rechts</button></div>
+    <div class="shots" id="hist"></div>
+  </div>
+</section>
+
+<section id="vS" hidden>
+  <div class="card">
+    <h2>Statistik</h2>
+    <div class="tiles" id="tiles"></div>
+  </div>
+  <div class="card">
+    <h2>Entwicklung</h2>
+    <div class="legend"><span><i class="dot" style="background:var(--L)"></i>Links</span><span><i class="dot" style="background:var(--R)"></i>Rechts</span><span>— Schnitt der letzten 5</span></div>
+    <div class="fig" id="fig"><svg id="chart"></svg><div id="tt"></div></div>
+    <p class="hint" id="figHint"></p>
+  </div>
+</section>
+</main>
+
+<nav class="tabs"><div class="wrap"><button data-v="messen" class="on">Messen</button><button data-v="verlauf">Verlauf</button><button data-v="statistik">Statistik</button></div></nav>
+<canvas id="ac" hidden></canvas>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+const fmt=(n,d=1)=>(+n).toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const med=a=>{const s=[...a].sort((x,y)=>x-y);return s.length?s[s.length>>1]:0};
+const v=$('v'),ov=$('ov'),octx=ov.getContext('2d'),ac=$('ac'),actx=ac.getContext('2d',{willReadFrequently:true});
+const K='schusstracker.shots.v1';
+const lget=(k,d)=>{try{return localStorage.getItem('schusstracker.'+k)??d}catch{return d}};
+const lset=(k,x)=>{try{localStorage.setItem('schusstracker.'+k,x)}catch{}};
+
+/* ===== Einstellungen ===== */
+let foot=lget('foot','R');
+$('sH').value=lget('h',178);$('sB').value=lget('ball','0.22');
+$('sH').oninput=()=>lset('h',$('sH').value);$('sB').onchange=()=>lset('ball',$('sB').value);
+function setFoot(f){foot=f;lset('foot',f);document.querySelectorAll('#foot button,#foot2 button').forEach(b=>b.classList.toggle('on',b.dataset.f===f))}
+document.querySelectorAll('#foot button,#foot2 button').forEach(b=>b.onclick=()=>setFoot(b.dataset.f));setFoot(foot);
+
+/* ===== Erkennung (läuft lokal im Browser) ===== */
+let det=null,detI=null;
+const detReady=(async()=>{
+  try{
+    const {FilesetResolver,ObjectDetector}=await import('./mp/vision_bundle.mjs');
+    const fs=await FilesetResolver.forVisionTasks(new URL('mp/wasm',document.baseURI).href.replace(/\/$/,''));
+    const b64=(await import('./models/det.js')).default,bin=atob(b64),buf=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
+    for(const delegate of['CPU','GPU']){try{det=await ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetBuffer:buf,delegate},runningMode:'VIDEO',scoreThreshold:0.2,maxResults:12,categoryAllowlist:['sports ball','person']});
+      try{detI=await ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetBuffer:buf,delegate},runningMode:'IMAGE',scoreThreshold:0.2,maxResults:6,categoryAllowlist:['sports ball']})}catch(e){}break}catch(e){}}
+  }catch(e){console.warn(e)}
+  $('modelState').textContent=det?'Ball- und Personenerkennung bereit.':'Automatische Erkennung nicht verfügbar. Tippe den Ball im Bild an, dann misst die App trotzdem.';
+})();
+
+/* ===== Mess-Engine ===== */
+let AW=0,AH=0,sa=1,detTs=0,mode='live',session=[],pass=1,found=[],curFile=null;
+const E={};
+function resetEngine(keepBuf){Object.assign(E,{mt:[],state:'search',balls:[],persons:[],rest:null,dpx:0,dsrc:'',ref:null,hot:0,kick:-1,kickT:0,coolUntil:0,n:0,lastSeen:0});if(!keepBuf)E.buf=[]}
+function setupSize(){const vw=v.videoWidth,vh=v.videoHeight;AW=Math.min(vw,Math.round((vw>vh?560:400)*(pass===2?1.35:1)));AH=Math.round(vh*AW/vw);sa=AW/vw;ac.width=AW;ac.height=AH;ov.width=vw;ov.height=vh;
+  const st=$('stage');st.style.maxWidth=Math.floor(innerHeight*0.62*vw/vh)+'px'}
+function gray(){actx.drawImage(v,0,0,AW,AH);const d=actx.getImageData(0,0,AW,AH).data,g=new Uint8Array(AW*AH);for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;return g}
+function patch(g,c,R){const out=[];for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++){const X=Math.round(c.x+x),Y=Math.round(c.y+y);out.push(X<0||Y<0||X>=AW||Y>=AH?-1:g[Y*AW+X])}return out}
+const pdiff=(a,b)=>{let s=0,n=0;for(let i=0;i<a.length;i++)if(a[i]>=0&&b[i]>=0){s+=Math.abs(a[i]-b[i]);n++}return n?s/n:0};
+
+const tc=document.createElement('canvas'),tctx=tc.getContext('2d');
+function detectOn(src,t,ox,oy,k,persons){
+  let r;try{if(src===v){detTs=Math.max(detTs+1,performance.now());r=det.detectForVideo(v,detTs)}else r=detI.detect(src)}catch(e){return 0}
+  const W=v.videoWidth;let n=0;
+  for(const d of r.detections||[]){const c=d.categories?.[0]?.categoryName,b=d.boundingBox;if(!b)continue;
+    const x=ox+b.originX*k,y=oy+b.originY*k,w=b.width*k,h=b.height*k;
+    if(c==='sports ball'&&w<W*0.25){E.balls.push({t,x:x+w/2,y:y+h/2,d:(w+h)/2,s:d.categories[0].score});n++}
+    if(c==='person'&&persons)E.persons.push({t,x:x+w/2,top:y,bot:y+h,h,w})}
+  return n;
+}
+function detect(t){ // ganzes Bild
+  if(!det)return;detectOn(v,t,0,0,1,true);
+  E.balls=E.balls.filter(b=>t-b.t<1.2);E.persons=E.persons.filter(p=>t-p.t<2);
+}
+function detectTiles(t,one){ // vergrößerte Ausschnitte, damit auch kleine Bälle (z. B. im Spielclip) gefunden werden
+  if(!detI)return;const vw=v.videoWidth,vh=v.videoHeight,cols=vw>vh?3:2,rows=vw>vh?2:3,tw=Math.ceil(vw/cols*1.2),th=Math.ceil(vh/rows*1.2),s=Math.min(1,480/Math.max(tw,th));
+  tc.width=Math.round(tw*s);tc.height=Math.round(th*s);
+  const all=[];for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)all.push([r,c]);
+  for(const[r,c]of one?[all[(E.ti=(E.ti||0)+1)%all.length]]:all){const x=Math.min(vw-tw,Math.max(0,Math.round(c*vw/cols-tw*0.1))),y=Math.min(vh-th,Math.max(0,Math.round(r*vh/rows-th*0.1)));
+    tctx.drawImage(v,x,y,tw,th,0,0,tc.width,tc.height);detectOn(tc,t,x,y,1/s,false)}
+}
+function tryLock(t){ // Ball gilt als gefunden, wenn er mehrmals an derselben Stelle erkannt wurde
+  const bs=E.balls.filter(b=>t-b.t<1);if(bs.length<3)return;
+  let best=null,bc=0;
+  for(const c of bs){const nb=bs.filter(b=>Math.hypot(b.x-c.x,b.y-c.y)<Math.max(4,c.d*0.4)&&Math.abs(b.d/c.d-1)<0.4),sc=nb.reduce((s,b)=>s+b.s,0);if(nb.length>=3&&sc>bc){bc=sc;best=nb}}
+  if(best)lock({x:med(best.map(b=>b.x)),y:med(best.map(b=>b.y))},med(best.map(b=>b.d)),'erkannt');
+}
+function lock(p,dpx,src){
+  if(src==='erkannt'){const g0=E.buf[E.buf.length-1].g,m=measureBall(g0,{x:p.x*sa,y:p.y*sa})*2/sa;if(Math.abs(m/dpx-1)<0.3)dpx=(dpx+m)/2}
+  E.rest={x:p.x,y:p.y};E.dpx=dpx;E.arm=0;E.lastSeen=E.buf[E.buf.length-1].t;E.dsrc=src;E.state='ready';E.hot=0;
+  const g=E.buf[E.buf.length-1].g;E.R=Math.max(3,Math.round(dpx*sa*0.6));E.ref=patch(g,{x:p.x*sa,y:p.y*sa},E.R);E.refN=0;
+}
+function measureBall(g,c){ // Radius eines angetippten Balls: so weit, bis wieder Rasen/Hintergrund kommt
+  const cx=Math.round(c.x),cy=Math.round(c.y),at=(X,Y)=>g[Math.min(AH-1,Math.max(0,Y))*AW+Math.min(AW-1,Math.max(0,X))],rs=[],bgS=[];
+  for(let a=0;a<16;a++)bgS.push(at(Math.round(cx+Math.cos(a*Math.PI/8)*45),Math.round(cy+Math.sin(a*Math.PI/8)*45)));const bg=med(bgS);
+  for(let a=0;a<16;a++){const dx=Math.cos(a*Math.PI/8),dy=Math.sin(a*Math.PI/8);let q=0;for(let r=1;r<44;r++){if(Math.abs(at(Math.round(cx+dx*r),Math.round(cy+dy*r))-bg)<25){if(++q>=2){rs.push(r-1.5);break}}else q=0}}
+  return Math.max(2,med(rs)||4);
+}
+function scale(){ // wählt automatisch den besten Maßstab
+  const c=[],ballM=+$('sB').value;
+  if(E.dpx>0)c.push({n:{erkannt:'Ballgröße',getippt:'Ballgröße (angetippt)',bewegung:'Ballgröße (aus Flugbahn)'}[E.dsrc],mpp:ballM/E.dpx,err:({erkannt:0.03,getippt:0.06,bewegung:0.12})[E.dsrc]+1.5/E.dpx});
+  const ps=E.persons.filter(p=>Math.abs(p.bot-E.rest.y)<p.h*0.35&&Math.abs(p.x-E.rest.x)<p.h*1.2);
+  if(ps.length>=2){const h=med(ps.map(p=>p.h)),H=mode==='live'?(+$('sH').value||178)/100:1.8;c.push({n:mode==='live'?'Körpergröße':'Spielergröße',mpp:H/h,err:(mode==='live'?0.07:0.1)+2/h})}
+  if(!c.length)return null;
+  c.sort((a,b)=>a.err-b.err);
+  if(c.length>1&&Math.abs(c[0].mpp/c[1].mpp-1)<0.25){const w=c.map(x=>1/x.err**2),sw=w[0]+w[1];return{n:c[0].n+' + '+c[1].n,mpp:(c[0].mpp*w[0]+c[1].mpp*w[1])/sw,err:1/Math.sqrt(sw)}}
+  return c[0];
+}
+function blobs(a,b,c,p,rad,T){
+  const x0=Math.max(1,Math.floor(p.x-rad)),x1=Math.min(AW-2,Math.ceil(p.x+rad)),y0=Math.max(1,Math.floor(p.y-rad)),y1=Math.min(AH-2,Math.ceil(p.y+rad));
+  const w=x1-x0+1,h=y1-y0+1;if(w<1||h<1)return[];const m=new Uint8Array(w*h);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const k=y*AW+x;if(Math.abs(b[k]-a[k])>T&&Math.abs(c[k]-b[k])>T)m[(y-y0)*w+(x-x0)]=1}
+  const out=[],st=[];
+  for(let i=0;i<m.length;i++){if(m[i]!==1)continue;let n=0,sx=0,sy=0,bx0=1e9,bx1=-1,by0=1e9,by1=-1;st.push(i);m[i]=2;
+    while(st.length){const j=st.pop(),x=j%w,y=(j/w)|0;n++;sx+=x;sy+=y;if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y;for(const q of[j-1,j+1,j-w,j+w]){if(q<0||q>=m.length||m[q]!==1)continue;if((q===j-1&&x===0)||(q===j+1&&x===w-1))continue;m[q]=2;st.push(q)}}
+    out.push({a:n,x:x0+sx/n,y:y0+sy/n,w:bx1-bx0+1,h:by1-by0+1})}
+  return out;
+}
+function motionScan(){ // findet einen Schuss auch ohne Ballerkennung: kleiner Fleck, der schnell geradeaus fliegt
+  const B=E.buf;if(B.length<3)return false;const i=B.length-2,t=B[i].t,mx=Math.max(6,AW*0.05);
+  let bl=blobs(B[i-1].g,B[i].g,B[i+1].g,{x:AW/2,y:AH/2},Math.max(AW,AH),22).filter(o=>o.a>=3&&o.w<=mx&&o.h<=mx);
+  if(bl.length>60)bl=bl.sort((a,b)=>b.a-a.a).slice(0,60);
+  const T=E.mt||(E.mt=[]),used=new Set(),minV=Math.max(2.5,AW*0.008);
+  for(const k of T){const l=k.p[k.p.length-1],dt=t-l.t;if(dt<=0)continue;
+    const pr=k.v?{x:l.x+k.v.x*dt,y:l.y+k.v.y*dt}:l,R=k.v?Math.max(4,Math.hypot(k.v.x,k.v.y)*dt*0.45):AW*0.12;
+    let b=null,bd=R;for(const o of bl){if(used.has(o)||o.a/l.a>3.5||l.a/o.a>3.5)continue;const d=Math.hypot(o.x-pr.x,o.y-pr.y);if(d<bd){bd=d;b=o}}
+    if(!b)continue;const st={x:(b.x-l.x)/dt,y:(b.y-l.y)/dt};
+    if(Math.hypot(st.x,st.y)*dt<minV)continue;
+    if(k.v){const c=(st.x*k.v.x+st.y*k.v.y)/(Math.hypot(st.x,st.y)*Math.hypot(k.v.x,k.v.y)),r=Math.hypot(st.x,st.y)/Math.hypot(k.v.x,k.v.y);if(c<0.88||r<0.6||r>1.6)continue}
+    used.add(b);k.p.push({x:b.x,y:b.y,t,a:b.a,m:Math.min(b.w,b.h)});k.v=st;k.u=t;
+    if(k.p.length>=4){const p0=k.p[0],dt0=t-B[i-1].t;
+      E.rest={x:(p0.x-k.v.x*dt0)/sa,y:(p0.y-k.v.y*dt0)/sa};E.dpx=Math.max(2,med(k.p.map(q=>q.m)))/sa;E.dsrc='bewegung';
+      const j=B.findIndex(b=>b.t>=p0.t);E.kickT=B[Math.max(0,j-1)].t;E.state='flight';E.fl=0;E.mt=[];return true}}
+  for(const o of bl)if(!used.has(o))T.push({p:[{x:o.x,y:o.y,t,a:o.a,m:Math.min(o.w,o.h)}],v:null,u:t});
+  E.mt=T.filter(k=>t-k.u<0.08).slice(-120);
+  return false;
+}
+function track(){
+  const B=E.buf,r=Math.max(1.5,E.dpx*sa/2),a0=Math.PI*r*r,rest={x:E.rest.x*sa,y:E.rest.y*sa},tr=[];
+  let pred={...rest},vel=null,last=null,miss=0;
+  for(let i=Math.max(1,E.kick);i<B.length-1&&tr.length<10;i++){
+    const dt=last?B[i].t-last.t:0;if(vel)pred={x:last.x+vel.x*dt,y:last.y+vel.y*dt};
+    const rad=vel?Math.max(5*r,Math.hypot(vel.x,vel.y)*dt*0.9):Math.max(10*r,AW*0.18);
+    const c=blobs(B[i-1].g,B[i].g,B[i+1].g,pred,rad,18).filter(o=>o.a>=Math.max(2,a0*0.2)&&o.a<=a0*12&&(vel||Math.hypot(o.x-rest.x,o.y-rest.y)>r*1.2));
+    let best=null,bs=1e9;for(const o of c){const s=Math.hypot(o.x-pred.x,o.y-pred.y)/rad+Math.abs(Math.log(o.a/a0))*0.25;if(s<bs){bs=s;best=o}}
+    if(!best){if(tr.length&&++miss>2)break;continue}
+    if(last){const d=B[i].t-last.t;if(d>0)vel={x:(best.x-last.x)/d,y:(best.y-last.y)/d}}
+    last={x:best.x,y:best.y,t:B[i].t};miss=0;tr.push(last);
+    if(best.x<2||best.y<2||best.x>AW-3||best.y>AH-3)break;
+  }
+  return tr;
+}
+function finish(t){
+  const tr=track(),sc=scale();
+  E.lastTrack=tr.map(p=>({x:p.x/sa,y:p.y/sa}));
+  let ok=false;
+  if(tr.length>=2&&sc){
+    const pts=tr.slice(0,6),n=pts.length,mt=pts.reduce((s,p)=>s+p.t,0)/n;
+    const fit=k=>{const mk=pts.reduce((s,p)=>s+p[k],0)/n;let a=0,b=0;pts.forEach(p=>{a+=(p.t-mt)*(p[k]-mk);b+=(p.t-mt)**2});return b?a/b:0};
+    const kmh=Math.hypot(fit('x'),fit('y'))/sa*sc.mpp*3.6;
+    if(kmh>=12&&kmh<=200){ok=true;const o={kmh,method:sc.n,err:sc.err,pts:n,src:mode,kt:E.kickT};if(mode==='video'){found.push(o);flash(kmh);status(`Durchgang ${pass}: ${fmt(kmh,1)} km/h`,'ready')}else addShot(o)}
+  }
+  if(!ok)status(tr.length<2?'Kein Schuss erkannt, weiter bereit':'Messung unsicher, verworfen','');
+  E.state='cool';E.coolUntil=t+(ok?1.2:0.5);
+}
+function feed(t){
+  if(!AW)return;
+  const g=gray();E.buf.push({t,g});if(E.buf.length>100)E.buf.shift();E.n++;
+  if(E.state==='cool'){if(t>=E.coolUntil){const keep=E.rest&&E.lastTrack?.length===0;resetEngine(true);}}
+  else if(E.state==='search'){
+    if(mode!=='live'){detect(t);if(E.n%2===0)detectTiles(t);tryLock(t)}
+    else if(E.n%2===0){detect(t);if(!E.balls.some(b=>t-b.t<1))detectTiles(t,true);tryLock(t)}
+    if(E.state==='search'&&mode==='video'&&motionScan()){status('Schuss erkannt…','go');draw();return}
+    status(det?'Suche Ball…':'Erkennung lädt, sonst Ball antippen','')}
+  else if(E.state==='ready'){
+    const p=patch(g,{x:E.rest.x*sa,y:E.rest.y*sa},E.R),d=pdiff(p,E.ref);
+    if(E.arm<3){if(d<12)E.arm++;else{E.arm=0;E.ref=p}}
+    else if(d>20){if(++E.hot>=2){E.state='flight';E.kickT=E.buf[E.buf.length-2].t;E.fl=0;status('Messe…','go')}}
+    else{E.hot=0;if(d<8&&++E.refN%15===0)E.ref=p;
+      if(E.n%6===0){detect(t);const near=E.balls.filter(b=>t-b.t<0.3&&Math.hypot(b.x-E.rest.x,b.y-E.rest.y)<E.dpx);if(near.length)E.lastSeen=t;
+        if(E.dsrc==='erkannt'&&det&&t-E.lastSeen>3&&E.lastSeen)resetEngine(true)}
+      const sc=scale();status('Bereit, schieß!','ready',sc?`Maßstab: ${sc.n} ±${Math.round(sc.err*100)} %`:'Maßstab fehlt')}
+  }
+  else if(E.state==='flight'){if(t-E.kickT>0.45||++E.fl>40){E.kick=E.buf.findIndex(b=>b.t>=E.kickT);finish(t)}}
+  draw();
+}
+let lastSt='';
+function status(s,cls,scTxt){const k=s+cls+(scTxt||'');if(k===lastSt)return;lastSt=k;$('st').textContent=s;$('st').className='st '+cls;if(scTxt!==undefined)$('sc').textContent=scTxt}
+function draw(){
+  const W=ov.width;octx.clearRect(0,0,W,ov.height);const lw=Math.max(2,W/300);octx.lineWidth=lw;
+  if(E.rest){octx.strokeStyle=E.state==='ready'?'#3ee07a':'#fff';octx.beginPath();octx.arc(E.rest.x,E.rest.y,Math.max(E.dpx*0.75,lw*5),0,7);octx.stroke()}
+  else for(const b of E.balls.slice(-3)){octx.strokeStyle='#ffffff88';octx.beginPath();octx.arc(b.x,b.y,b.d/2,0,7);octx.stroke()}
+  if(E.state==='cool'&&E.lastTrack?.length){octx.strokeStyle=foot==='L'?'#f0662f':'#6f98ff';octx.lineWidth=lw*1.5;octx.beginPath();E.lastTrack.forEach((p,i)=>i?octx.lineTo(p.x,p.y):octx.moveTo(p.x,p.y));octx.stroke()}
+}
+$('stage').addEventListener('click',e=>{ // Ball antippen als Rückfall
+  if(!E.buf?.length||E.state==='flight')return;const r=ov.getBoundingClientRect();
+  const p={x:(e.clientX-r.left)/r.width*ov.width,y:(e.clientY-r.top)/r.height*ov.height};
+  const g=E.buf[E.buf.length-1].g,bs=E.balls.filter(b=>Math.hypot(b.x-p.x,b.y-p.y)<b.d);
+  if(bs.length){const b=bs[bs.length-1];lock({x:b.x,y:b.y},b.d,'erkannt')}else lock(p,measureBall(g,{x:p.x*sa,y:p.y*sa})*2/sa,'getippt');
+});
+
+let paused=false,resume=null;
+function detectFps(){return new Promise(res=>{
+  if(!('requestVideoFrameCallback' in v))return res(null);
+  const ts=[];let done=false;
+  const fin=()=>{if(done)return;done=true;v.pause();v.playbackRate=1;const d=[];for(let i=1;i<ts.length;i++){const x=ts[i]-ts[i-1];if(x>0.001)d.push(x)}const m=med(d);res(m?1/m:null)};
+  const cb=(n,md)=>{ts.push(md.mediaTime);if(ts.length<12&&!done)v.requestVideoFrameCallback(cb);else fin()};
+  v.playbackRate=0.25;v.requestVideoFrameCallback(cb);v.play().catch(fin);setTimeout(fin,4000);
+})}
+/* ===== Live-Kamera ===== */
+let stream=null,running=false,wake=null;
+function loop(){if(!running)return;if('requestVideoFrameCallback' in v)v.requestVideoFrameCallback((now,md)=>{if(running){feed((md.captureTime||md.presentationTime||now)/1000);loop()}});else requestAnimationFrame(now=>{if(running){feed(now/1000);loop()}})}
+$('bLive').onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},frameRate:{ideal:60},width:{ideal:1280},height:{ideal:720}}})}
+  catch(e){$('liveHint').innerHTML='<span class="err">Kamera nicht erlaubt oder hier nicht verfügbar.</span> Öffne die App über ihre eigene Adresse und erlaube den Kamerazugriff. „Video auswerten“ funktioniert trotzdem.';return}
+  mode='live';pass=1;session=[];renderSess();show('run');$('bAgain').hidden=true;$('prog').hidden=true;v.srcObject=stream;v.src='';
+  await v.play();setupSize();resetEngine();running=true;loop();
+  const fr=stream.getVideoTracks()[0].getSettings().frameRate;$('runHint').textContent=`Kamera läuft mit ${fr?Math.round(fr):'?'} Bildern/s. Die App sucht den Ball selbst, der Kreis wird grün, sobald sie bereit ist.`;
+  try{wake=await navigator.wakeLock?.request('screen')}catch{}
+  detReady.then(()=>{});
+};
+function stop(){running=false;v.pause();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}try{wake?.release()}catch{}v.removeAttribute('src');v.srcObject=null;show('home')}
+$('bStop').onclick=stop;
+
+/* ===== Video auswerten ===== */
+$('upIn').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){curFile=f;analyzeFile()}};
+$('bAgain').onclick=()=>{if(curFile)analyzeFile()};
+async function runPass(fps,p){
+  pass=p;found=[];setupSize();resetEngine();detTs=Math.max(detTs,performance.now());
+  const bar=$('prog').firstElementChild,N=Math.floor(v.duration*fps);
+  for(let n=0;n<N&&running;n++){const t=(n+0.5)/fps;await new Promise(r=>{v.onseeked=r;v.currentTime=t});feed(t);bar.style.width=((p-1)*50+n/N*50)+'%'}
+  return found;
+}
+async function analyzeFile(){
+  mode='video';session=[];renderSess();show('run');$('prog').hidden=false;$('bAgain').hidden=true;
+  v.srcObject=null;v.src=URL.createObjectURL(curFile);
+  await new Promise(r=>v.onloadedmetadata=r);pass=1;setupSize();resetEngine();
+  $('runHint').textContent='Erkennung wird geladen…';await detReady;
+  let fps=await detectFps()||30;const snap=[24,25,30,50,60,100,120,240].find(x=>Math.abs(x-fps)/x<0.08);if(snap)fps=snap;
+  $('runHint').textContent=`Video mit ca. ${Math.round(fps)} Bildern/s. Die App wertet es zweimal aus (zweiter Durchgang mit höherer Auflösung) und nimmt den Mittelwert.`;
+  running=true;
+  const a=await runPass(fps,1);const b=running?await runPass(fps,2):[];
+  if(!running)return;running=false;$('prog').firstElementChild.style.width='100%';
+  // Schüsse beider Durchgänge über den Abschusszeitpunkt zuordnen und mitteln
+  const used=new Set(),res=[];
+  for(const x of a){const y=b.find(o=>!used.has(o)&&Math.abs(o.kt-x.kt)<0.2);if(y){used.add(y);const k=(x.kmh+y.kmh)/2;res.push({...x,kmh:k,method:x.method+` · Mittel aus ${fmt(x.kmh,1)} und ${fmt(y.kmh,1)}`,err:Math.min(x.err,y.err)*0.85})}else res.push({...x,method:x.method+' · nur in 1 Durchgang'})}
+  for(const y of b)if(!used.has(y))res.push({...y,method:y.method+' · nur in 1 Durchgang'});
+  res.sort((p,q)=>p.kt-q.kt).forEach(o=>addShot(o));
+  status(res.length?`Fertig: ${res.length} Schuss${res.length>1?'e':''}`:'Fertig, kein Schuss gefunden',res.length?'ready':'');
+  $('bAgain').hidden=false;
+}
+
+/* ===== Schüsse, Verlauf, Statistik ===== */
+let shots=[];try{shots=JSON.parse(localStorage.getItem(K)||'[]')}catch{}
+const saveLocal=()=>{try{localStorage.setItem(K,JSON.stringify(shots))}catch{}};
+try{navigator.storage?.persist?.()}catch{}
+let col=null;
+(async()=>{try{if(!window.claude?.use)return;const[db,user]=await Promise.all([claude.use('db'),claude.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
+  col=db.collection('data/users/'+id);const snap=await col.get();const m=new Map(shots.map(s=>[s.id,s]));const known=new Set();
+  snap.docs.forEach(d=>{const x=d.data();if(x?.id){m.set(x.id,{...x});known.add(x.id)}});
+  for(const s of shots)if(!known.has(s.id))col.doc(s.id).set(s).catch(()=>{});
+  shots=[...m.values()].sort((a,b)=>b.ts-a.ts);saveLocal();renderAll()}catch(e){}})();
+function flash(k){const h=$('hud');h.innerHTML=`${fmt(k,1)}<small>km/h</small>`;h.classList.add('show');clearTimeout(h._t);h._t=setTimeout(()=>h.classList.remove('show'),2600)}
+function addShot(o){
+  const s={id:'s'+Date.now().toString(36),ts:Date.now(),kmh:Math.round(o.kmh*10)/10,foot,method:o.method,err:Math.round(o.err*100),src:o.src,note:''};
+  shots.unshift(s);session.unshift(s);saveLocal();if(col)col.doc(s.id).set(s).catch(()=>{});
+  flash(s.kmh);status(`${fmt(s.kmh,1)} km/h`,'ready');try{navigator.vibrate?.(80)}catch{}
+  renderSess();renderAll();
+}
+function del(id){shots=shots.filter(s=>s.id!==id);session=session.filter(s=>s.id!==id);saveLocal();if(col)col.doc(id).delete().catch(()=>{});renderSess();renderAll()}
+function swap(id){const s=shots.find(x=>x.id===id);if(!s)return;s.foot=s.foot==='L'?'R':'L';saveLocal();if(col)col.doc(id).set({...s}).catch(()=>{});renderSess();renderAll()}
+const row=s=>{const d=new Date(s.ts);return`<div class="shot"><button class="ft ${s.foot==='L'?'L':'R'}" data-sw="${esc(s.id)}" aria-label="Fuß wechseln">${s.foot==='L'?'L':'R'}</button><div><div class="m">${d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'2-digit'})} ${d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})} · ${s.src==='video'?'Video':'Live'}</div><div class="m">${esc(s.method||'')}${s.err?` ±${+s.err} %`:''}</div></div><span class="v">${fmt(s.kmh,1)}</span><button data-del="${esc(s.id)}" aria-label="Löschen">×</button></div>`};
+function bind(root){root.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>del(b.dataset.del));root.querySelectorAll('[data-sw]').forEach(b=>b.onclick=()=>swap(b.dataset.sw))}
+function renderSess(){$('sess').innerHTML=session.map(row).join('');bind($('sess'))}
+let hf='A';document.querySelectorAll('#hf button').forEach(b=>b.onclick=()=>{hf=b.dataset.f;document.querySelectorAll('#hf button').forEach(x=>x.classList.toggle('on',x===b));renderAll()});
+function renderAll(){
+  const best=f=>Math.max(0,...shots.filter(s=>s.foot===f).map(s=>s.kmh)),avg=a=>a.length?a.reduce((x,s)=>x+s.kmh,0)/a.length:0;
+  $('bLast').textContent=shots[0]?fmt(shots[0].kmh,0):'–';$('bL').textContent=best('L')?fmt(best('L'),0):'–';$('bR').textContent=best('R')?fmt(best('R'),0):'–';
+  const list=shots.filter(s=>hf==='A'||s.foot===hf);
+  $('hist').innerHTML=list.length?list.map(row).join(''):'<p class="hint">Noch keine Schüsse. Starte unter „Messen“.</p>';bind($('hist'));
+  const L=shots.filter(s=>s.foot==='L'),R=shots.filter(s=>s.foot==='R'),wk=shots.filter(s=>Date.now()-s.ts<7*864e5);
+  const T=(n,v,u='km/h')=>`<div class="tile"><span>${n}</span><b>${v}${u&&v!=='–'?`<small>${u}</small>`:''}</b></div>`,f=x=>x?fmt(x,1):'–';
+  $('tiles').innerHTML=T('Schüsse gesamt',shots.length,'')+T('Diese Woche',wk.length,'')+T('Bester Schuss',f(Math.max(0,...shots.map(s=>s.kmh))))+T('Schnitt gesamt',f(avg(shots)))+T('Schnitt links',f(avg(L)))+T('Schnitt rechts',f(avg(R)))+T('Best links',f(best('L')))+T('Best rechts',f(best('R')));
+  chart();
+}
+const ch=$('chart');
+function chart(){
+  const data=[...shots].reverse().slice(-40),W=ch.clientWidth,H=ch.clientHeight;
+  if(data.length<2){ch.innerHTML='';$('figHint').textContent='Ab zwei Schüssen siehst du hier deine Entwicklung.';return}
+  $('figHint').textContent=`Die letzten ${data.length} Schüsse, älteste links.`;
+  const lo=Math.max(0,Math.floor(Math.min(...data.map(s=>s.kmh))/10)*10-10),hi=Math.ceil(Math.max(...data.map(s=>s.kmh))/10)*10+5,pl=34,pr=10,pt=10,pb=22;
+  const x=i=>pl+(W-pl-pr)*(data.length===1?.5:i/(data.length-1)),y=k=>pt+(H-pt-pb)*(1-(k-lo)/(hi-lo));
+  const step=(hi-lo)>60?20:10;let g='';for(let k=Math.ceil(lo/step)*step;k<=hi;k+=step)g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(k)}" y2="${y(k)}" stroke="var(--line)"/><text x="${pl-6}" y="${y(k)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${k}</text>`;
+  const ma=data.map((s,i)=>{const w=data.slice(Math.max(0,i-4),i+1);return w.reduce((a,b)=>a+b.kmh,0)/w.length});
+  const line=`<path d="${ma.map((m,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(m).toFixed(1)).join('')}" fill="none" stroke="var(--ink)" stroke-width="2" opacity=".55"/>`;
+  const dots=data.map((s,i)=>`<circle cx="${x(i)}" cy="${y(s.kmh)}" r="5" fill="${s.foot==='L'?'var(--L)':'var(--R)'}" stroke="var(--card)" stroke-width="2"/><circle data-i="${i}" cx="${x(i)}" cy="${y(s.kmh)}" r="14" fill="transparent"/>`).join('');
+  ch.innerHTML=g+`<text x="${pl}" y="${H-4}" font-size="12" fill="var(--mute)">km/h</text>`+line+dots;
+  ch.querySelectorAll('[data-i]').forEach(c=>{const s=data[+c.dataset.i],o=()=>{const tt=$('tt');tt.textContent=`${fmt(s.kmh,1)} km/h · ${s.foot==='L'?'links':'rechts'} · ${new Date(s.ts).toLocaleDateString('de-DE')}`;tt.style.left=c.getAttribute('cx')+'px';tt.style.top=c.getAttribute('cy')+'px';tt.style.display='block'};c.onpointerenter=o;c.onclick=o;c.onpointerleave=()=>$('tt').style.display='none'});
+}
+const chartRO=new ResizeObserver(chart);chartRO.observe(ch);
+
+/* ===== Ansichten ===== */
+function show(w){$('home').hidden=w!=='home';$('run').hidden=w!=='run'}
+function view(h){h=['verlauf','statistik'].includes(h)?h:'messen';$('vM').hidden=h!=='messen';$('vH').hidden=h!=='verlauf';$('vS').hidden=h!=='statistik';document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===h));if(h==='statistik')chart()}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{location.hash=b.dataset.v});
+addEventListener('hashchange',()=>view(location.hash.slice(1)));
+resetEngine();renderAll();view(location.hash.slice(1));
+window.__E=E;
+</script>
+</body>
+</html>
