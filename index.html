@@ -246,7 +246,7 @@ function detectTiles(t,one){ // vergrößerte Ausschnitte, damit auch kleine Bä
 function tryLock(t){ // Ball gilt als gefunden, wenn er mehrmals an derselben Stelle erkannt wurde
   const bs=E.balls.filter(b=>t-b.t<1);if(bs.length<3)return;
   let best=null,bc=0;
-  for(const c of bs){const nb=bs.filter(b=>Math.hypot(b.x-c.x,b.y-c.y)<Math.max(4,c.d*0.4)&&Math.abs(b.d/c.d-1)<0.4),sc=nb.reduce((s,b)=>s+b.s,0);if(nb.length>=3&&sc>bc){bc=sc;best=nb}}
+  for(const c of bs){const nb=bs.filter(b=>Math.hypot(b.x-c.x,b.y-c.y)<Math.max(4,c.d*0.4)&&Math.abs(b.d/c.d-1)<0.4),sc=nb.reduce((s,b)=>s+b.s,0);if(nb.length>=3&&Math.max(...nb.map(b=>b.s))>=0.3&&sc>bc){bc=sc;best=nb}}
   if(best)lock({x:med(best.map(b=>b.x)),y:med(best.map(b=>b.y))},med(best.map(b=>b.d)),'erkannt');
 }
 function lock(p,dpx,src){
@@ -299,13 +299,22 @@ function motionScan(){ // findet einen Schuss auch ohne Ballerkennung: kleiner F
   E.mt=T.filter(k=>t-k.u<0.08).slice(-120);
   return false;
 }
+function consistent(tr){ // nur Punkte, die eine gerade, gleichmäßige Flugbahn bilden (Fuß/Bein fliegen raus)
+  let best=[];
+  for(let s0=0;s0<Math.min(3,tr.length-2);s0++){const out=[tr[s0],tr[s0+1]];let v={x:(tr[s0+1].x-tr[s0].x)/(tr[s0+1].t-tr[s0].t),y:(tr[s0+1].y-tr[s0].y)/(tr[s0+1].t-tr[s0].t)};
+    for(let i=s0+2;i<tr.length&&out.length<7;i++){const a=out[out.length-1],d=tr[i].t-a.t;if(d<=0)continue;const st={x:(tr[i].x-a.x)/d,y:(tr[i].y-a.y)/d};
+      const c=(st.x*v.x+st.y*v.y)/(Math.hypot(st.x,st.y)*Math.hypot(v.x,v.y)||1),r=Math.hypot(st.x,st.y)/(Math.hypot(v.x,v.y)||1);
+      if(c<0.9||r<0.6||r>1.6)break;out.push(tr[i]);v=st}
+    if(out.length>best.length)best=out}
+  return best;
+}
 function track(){
   const B=E.buf,r=Math.max(1.5,E.dpx*sa/2),a0=Math.PI*r*r,rest={x:E.rest.x*sa,y:E.rest.y*sa},tr=[];
   let pred={...rest},vel=null,last=null,miss=0;
   for(let i=Math.max(1,E.kick);i<B.length-1&&tr.length<10;i++){
     const dt=last?B[i].t-last.t:0;if(vel)pred={x:last.x+vel.x*dt,y:last.y+vel.y*dt};
     const rad=vel?Math.max(5*r,Math.hypot(vel.x,vel.y)*dt*0.9):Math.max(10*r,AW*0.18);
-    const c=blobs(B[i-1].g,B[i].g,B[i+1].g,pred,rad,18).filter(o=>o.a>=Math.max(2,a0*0.2)&&o.a<=a0*12&&(vel||Math.hypot(o.x-rest.x,o.y-rest.y)>r*1.2));
+    const c=blobs(B[i-1].g,B[i].g,B[i+1].g,pred,rad,18).filter(o=>o.a>=Math.max(2,a0*0.2)&&o.a<=a0*5&&(vel||Math.hypot(o.x-rest.x,o.y-rest.y)>r*1.2));
     let best=null,bs=1e9;for(const o of c){const s=Math.hypot(o.x-pred.x,o.y-pred.y)/rad+Math.abs(Math.log(o.a/a0))*0.25;if(s<bs){bs=s;best=o}}
     if(!best){if(tr.length&&++miss>2)break;continue}
     if(last){const d=B[i].t-last.t;if(d>0)vel={x:(best.x-last.x)/d,y:(best.y-last.y)/d}}
@@ -318,13 +327,13 @@ function finish(t){
   const tr=track(),sc=scale();
   E.lastTrack=tr.map(p=>({x:p.x/sa,y:p.y/sa}));
   let ok=false;
-  if(tr.length>=2&&sc){
-    const pts=tr.slice(0,6),n=pts.length,mt=pts.reduce((s,p)=>s+p.t,0)/n;
-    const fit=k=>{const mk=pts.reduce((s,p)=>s+p[k],0)/n;let a=0,b=0;pts.forEach(p=>{a+=(p.t-mt)*(p[k]-mk);b+=(p.t-mt)**2});return b?a/b:0};
-    const kmh=Math.hypot(fit('x'),fit('y'))/sa*sc.mpp*3.6;
+  const pts=consistent(tr);
+  if(pts.length>=3&&sc){
+    const n=pts.length,sp=[];for(let i=1;i<n;i++){const d=pts[i].t-pts[i-1].t;if(d>0)sp.push(Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y)/d)}
+    const kmh=med(sp)/sa*sc.mpp*3.6;E.lastTrack=pts.map(p=>({x:p.x/sa,y:p.y/sa}));
     if(kmh>=12&&kmh<=200){ok=true;const o={kmh,method:sc.n,err:sc.err,pts:n,src:mode,kt:E.kickT};if(mode==='video'){found.push(o);flash(kmh);status(`Durchgang ${pass}: ${fmt(kmh,1)} km/h`,'ready')}else addShot(o)}
   }
-  if(!ok)status(tr.length<2?'Kein Schuss erkannt, weiter bereit':'Messung unsicher, verworfen','');
+  if(!ok)status(pts.length<3?'Kein Schuss erkannt, weiter bereit':'Messung unsicher, verworfen','');
   E.state='cool';E.coolUntil=t+(ok?1.2:0.5);
 }
 function feed(t){
